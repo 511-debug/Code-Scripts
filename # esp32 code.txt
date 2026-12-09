@@ -1,0 +1,217 @@
+# esp32 code
+
+#define BLYNK_TEMPLATE_ID "TMPL3tvB-zGI9"
+#define BLYNK_TEMPLATE_NAME "CAR CONTROL"
+#define BLYNK_AUTH_TOKEN "nLlO53wgiUKy6RUtZAJSsmRhJxINrLM2"
+
+#define BLYNK_PRINT Serial
+
+#include <WiFi.h>
+#include <BlynkSimpleEsp32.h>
+#include <DHT.h>
+
+// Wi-Fi
+char ssid[] = "vivo T3x 5G";
+char pass[] = "ronit1234";
+
+// ---------------- MOTOR DRIVER: L298N ----------------
+
+// Motor 1 (left)
+#define ENA 22
+#define IN1 25
+#define IN2 26
+
+// Motor 2 (right)
+#define ENB 23
+#define IN3 27
+#define IN4 14
+
+// ---------------- DHT11 SENSOR ----------------
+
+#define DHTPIN 4
+#define DHTTYPE DHT11
+
+DHT dht(DHTPIN, DHTTYPE);
+
+// ---------------- JOYSTICK ----------------
+// V0 = X axis
+// V1 = Y axis
+
+int joyX = 127;
+int joyY = 127;
+
+#define DEADZONE 20
+
+BlynkTimer timer;
+
+// ---------------- BLYNK JOYSTICK ----------------
+
+BLYNK_WRITE(V0)
+{
+  joyX = param.asInt();
+}
+
+BLYNK_WRITE(V1)
+{
+  joyY = param.asInt();
+}
+
+// ---------------- MOTOR 1 ----------------
+
+void motor1(int speedValue)
+{
+  speedValue = constrain(speedValue, -255, 255);
+
+  if (speedValue > 0)
+  {
+    digitalWrite(IN1, HIGH);
+    digitalWrite(IN2, LOW);
+    analogWrite(ENA, speedValue);
+  }
+  else if (speedValue < 0)
+  {
+    digitalWrite(IN1, LOW);
+    digitalWrite(IN2, HIGH);
+    analogWrite(ENA, -speedValue);
+  }
+  else
+  {
+    digitalWrite(IN1, LOW);
+    digitalWrite(IN2, LOW);
+    analogWrite(ENA, 0);
+  }
+}
+
+// ---------------- MOTOR 2 ----------------
+
+void motor2(int speedValue)
+{
+  speedValue = constrain(speedValue, -255, 255);
+
+  if (speedValue > 0)
+  {
+    digitalWrite(IN3, HIGH);
+    digitalWrite(IN4, LOW);
+    analogWrite(ENB, speedValue);
+  }
+  else if (speedValue < 0)
+  {
+    digitalWrite(IN3, LOW);
+    digitalWrite(IN4, HIGH);
+    analogWrite(ENB, -speedValue);
+  }
+  else
+  {
+    digitalWrite(IN3, LOW);
+    digitalWrite(IN4, LOW);
+    analogWrite(ENB, 0);
+  }
+}
+
+// ---------------- DHT11 DATA ----------------
+
+void sendSensorData()
+{
+  // Do not send data if Blynk is disconnected
+  if (!Blynk.connected())
+  {
+    Serial.println("Blynk disconnected!");
+    return;
+  }
+
+  float temperature = dht.readTemperature();
+  float humidity = dht.readHumidity();
+
+  Serial.println("----------------------------");
+
+  if (isnan(temperature) || isnan(humidity))
+  {
+    Serial.println("DHT11 read failed!");
+    Serial.println("Check DATA, VCC and GND connections.");
+    return;
+  }
+
+  // Send values to Blynk
+  Blynk.virtualWrite(V2, temperature);
+  Blynk.virtualWrite(V3, humidity);
+
+  // Serial Monitor output
+  Serial.print("Temperature: ");
+  Serial.print(temperature);
+  Serial.println(" °C");
+
+  Serial.print("Humidity: ");
+  Serial.print(humidity);
+  Serial.println(" %");
+
+  Serial.println("Sensor data sent to Blynk.");
+}
+
+// ---------------- SETUP ----------------
+
+void setup()
+{
+  Serial.begin(115200);
+
+  // Motor pins
+  pinMode(ENA, OUTPUT);
+  pinMode(IN1, OUTPUT);
+  pinMode(IN2, OUTPUT);
+
+  pinMode(ENB, OUTPUT);
+  pinMode(IN3, OUTPUT);
+  pinMode(IN4, OUTPUT);
+
+  // Stop motors at startup
+  motor1(0);
+  motor2(0);
+
+  // Initialize DHT11
+  dht.begin();
+
+  Serial.println();
+  Serial.println("Starting ESP32 Rover...");
+
+  // Connect Wi-Fi and Blynk
+  Blynk.begin(BLYNK_AUTH_TOKEN, ssid, pass);
+
+  Serial.println("Blynk connected!");
+
+  // Read DHT11 every 2.5 seconds
+  timer.setInterval(2500L, sendSensorData);
+
+  Serial.println("Rover ready: Joystick + DHT11");
+}
+
+// ---------------- MAIN LOOP ----------------
+
+void loop()
+{
+  Blynk.run();
+  timer.run();
+
+  // Y axis: forward / reverse
+  int throttle = map(joyY, 0, 255, -255, 255);
+
+  // X axis: steering
+  int steering = map(joyX, 0, 255, -255, 255);
+
+  // Dead zone
+  if (abs(throttle) < DEADZONE)
+    throttle = 0;
+
+  if (abs(steering) < DEADZONE)
+    steering = 0;
+
+  // Differential steering
+  int motor1Speed = throttle + steering;
+  int motor2Speed = throttle - steering;
+
+  motor1Speed = constrain(motor1Speed, -255, 255);
+  motor2Speed = constrain(motor2Speed, -255, 255);
+
+  motor1(motor1Speed);
+  motor2(motor2Speed);
+
+  delay(20);
+}
